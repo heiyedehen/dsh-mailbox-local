@@ -1,0 +1,9 @@
+- insert:
+    - id: dsh-mailbox-local
+      name: dsh-mailbox-local
+      config:
+        dir: ""
+        ordersFile: ""
+        expireHours: 24
+        scanSeconds: 20
+        notify: true

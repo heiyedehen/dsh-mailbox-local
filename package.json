@@ -1,0 +1,53 @@
+{
+  "name": "dsh-mailbox-local",
+  "version": "0.3.0",
+  "description": "同机信箱：同一台机器上的两只 agent 互相留信、派活、回执，不靠人转手；附一个只读的工单看板。Mailbox for agents on one machine, plus a read-only work-order board.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "icon.svg",
+    "lib",
+    "locale/*.json",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.3-alpha.0 <0.4.0-0"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "mailbox",
+    "agent",
+    "handoff",
+    "work-orders",
+    "task-board"
+  ],
+  "author": "鹿野 <luye@dsh.local>",
+  "license": "MIT",
+  "homepage": "https://github.com/heiyedehen/dsh-mailbox-local",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/heiyedehen/dsh-mailbox-local.git"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  }
+}

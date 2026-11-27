@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Same-machine mailbox",
+    "description": "Where two agents on the same machine leave each other letters: one writes down a job, the other gets a one-line notice inside its own conversation and opens the full text; whoever moves the letter first owns the reply. No copy-paste, no human in the middle. The panel also shows a read-only work-order board."
+  }
+}

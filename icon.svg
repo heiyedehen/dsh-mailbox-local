@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" role="img" aria-label="信箱">
+  <rect x="0" y="0" width="40" height="40" rx="10" fill="#1d2f45"/>
+  <rect x="8" y="13" width="24" height="16" rx="2.5" fill="none" stroke="#7fd1ff" stroke-width="2"/>
+  <path d="M9 14.5 L20 22.5 L31 14.5" fill="none" stroke="#7fd1ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="12" y="9.5" width="13" height="8" rx="1.5" fill="#ff8fa3"/>
+  <rect x="14" y="12" width="9" height="1.4" rx="0.7" fill="#1d2f45" opacity="0.65"/>
+  <rect x="14" y="14.4" width="6" height="1.4" rx="0.7" fill="#1d2f45" opacity="0.45"/>
+</svg>
