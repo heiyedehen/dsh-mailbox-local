@@ -89,6 +89,20 @@ window.__ModuleLoader__.load({
         loadCfg()
       }, [])
 
+      // 原文浮层开着时，Esc 只关浮层：用 window 捕获阶段拦下来，别让它冒泡到设置面板把整个插件页关掉
+      useEffect(() => {
+        if (!docView) return undefined
+        const onKey = (e) => {
+          if (e.key !== 'Escape' && e.key !== 'Esc') return
+          e.preventDefault()
+          e.stopPropagation()
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+          setDocView(null)
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [docView])
+
       const savePath = async (value) => {
         setSavingPath(true)
         try {
@@ -161,10 +175,7 @@ window.__ModuleLoader__.load({
           h('button', { style: S.btn, onClick: load }, '刷新'),
         ),
         h('div', { style: { fontSize: 12, color: '#555', lineHeight: 1.7, marginBottom: 10 } },
-          '同一台机器上的两只 agent 互相留信的地方：一只把事写成信投进去，另一只在它那段对话里收到一句提醒，点开就是全文。谁先搬走那封信，谁负责回执——人不用在窗口之间来回搬运，也不用复制粘贴。',
-        ),
-        h('div', { style: { fontSize: 12, color: '#555', lineHeight: 1.7, marginBottom: 10 } },
-          '下面这块看板只读一个 markdown 表格：一行一件事，状态是进行中 / 待办 / 搁置 / 已完成，后面跟回执、最近改动和文件名。点每行右边「原文」能看那一份的全文。',
+          '一行一件事；点右边「原文」看那一份的全文（Esc 关掉）。',
         ),
         h('div', { style: S.card },
           h('div', { style: { ...S.dim, marginBottom: 6 } }, '看板文件'),
@@ -215,7 +226,6 @@ window.__ModuleLoader__.load({
               h('pre', { style: { flex: 1, margin: 0, overflow: 'auto', background: '#0f1620', color: '#dbe4ee', border: '1px solid #2a3644', borderRadius: 6, padding: 12, fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, docView.text),
             )
           : null,
-        h('div', { style: S.dim }, '这个面板只读一个 markdown 看板：表格里「状态」那列是进行中 / 待办 / 搁置 / 已完成，一行一件事，后面跟回执、最近改动、文件名。谁生成、放在哪都能配——默认找信箱目录下的「工单看板.md」。'),
       )
     }
 
