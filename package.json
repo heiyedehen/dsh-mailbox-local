@@ -1,6 +1,6 @@
 {
   "name": "dsh-mailbox-local",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "同机信箱：同一台机器上的两只 agent 互相留信、派活、回执，不靠人转手；附一个只读的工单看板。Mailbox for agents on one machine, plus a read-only work-order board.",
   "type": "module",
   "main": "index.js",
@@ -17,6 +17,8 @@
     "cordis.patch.yml",
     "lib",
     "locale/*.json",
+    "assets/*",
+    "screenshots.json",
     "README.md"
   ],
   "engines": {
