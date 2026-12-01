@@ -13,7 +13,7 @@
 - **抢锁**：处理前先 `mailbox_done`——用 `rename` 把信搬进 `done/`，两只同时点只有一个成功，谁搬走谁处理
 - **过期**：超过 `expireHours`（默认 24）没人收，自动挪进 `expired/`
 - **送达**：投不出去标 `undeliverable` 并每分钟重试，等那条会话开起来自动补投；投到了标 `delivered`
-- **看板**：设置页里附一个只读的工单看板，把同一台机器上的活看见走到哪了
+- **工单**：`workorder_create` 立单、`workorder_receipt` 写回执（写进文件末尾、状态改成已完成），设置页的「工单看板」直接读那个目录里的文件
 
 ## 装
 
@@ -21,9 +21,9 @@
 dsh plugin add dsh-mailbox-local
 ```
 
-装完在 设置 → 信箱 里能看到「工单看板」一页；五个工具在工具列表里。
+装完在 设置 → 信箱 里能看到「工单看板」一页；七个工具在工具列表里。
 
-## 五个工具
+## 七个工具
 
 | 工具 | 干什么 |
 | --- | --- |
@@ -32,6 +32,8 @@ dsh plugin add dsh-mailbox-local
 | `mailbox_list` | 看信箱：默认只看发给我的，`box` 可看 `done` / `expired`，`all` 看全部 |
 | `mailbox_read` | 读一封（`id` 可以只给前缀） |
 | `mailbox_done` | 收下这封：搬进 `done/`，写 `status: done` 与 `doneAt` |
+| `workorder_create` | 立一份工单：`title`（会当文件名）、`assignee`、`body`；重名自动加 `-2` |
+| `workorder_receipt` | 给工单写回执：`file`、`changes`（要）、`differences`、`verified`、`product`；写完状态变已完成 |
 
 ## 配置
 
@@ -39,7 +41,8 @@ dsh plugin add dsh-mailbox-local
 
 ```yaml
 dir: ""              # 信箱目录，默认 ~/.dsh/mailbox
-ordersFile: ""       # 工单看板那个 .md；不填就用 <dir>/工单看板.md
+ordersFile: ""       # 老的看板表格那个 .md（可选，只当兜底）
+workOrdersDir: ""    # 工单目录，默认 ~/.dsh/work-orders
 expireHours: 24      # 多久没人收就挪进 expired
 scanSeconds: 20      # 多久扫一遍 inbox
 notify: true         # 收到新信要不要在对方会话里说一句
@@ -49,9 +52,16 @@ notify: true         # 收到新信要不要在对方会话里说一句
 
 ## 工单看板
 
-设置页那一页只读一个 markdown：表格里「状态」列是 `进行中 / 待办 / 搁置 / 已完成`，第一列后面跟回执、最近改动、文件名。每行末尾的「原文」按钮会打开那份 `.md` 的全文（只认同一目录下的文件，越界会被挡）。
+设置页那一页读的是**一个文件夹里的工单文件**，不是某张汇总表：
 
-看板是谁生成都行：自己手写、脚本生成、或者抄一份模板。默认位置是 `<信箱目录>/工单看板.md`；想放别处就把 `ordersFile` 指过去。文件不存在时面板不会崩，只会告诉你它期望的位置。
+- 只认 `工单*.md`（`工单看板.md` 这类汇总表跳过），一份文件就是一件事
+- 状态读文件里那行 `状态：待办 / 进行中 / 搁置 / 已完成`；**只要末尾有 `## 回执` 且写了内容，一律算已完成**
+- 点「打开」看全文和回执；超过 40 行先折叠，「展开全文」再看
+- 目录是空的也不难看：它告诉你工单长什么样，并给一个「新建第一条工单」——建出来的是能直接填的模板，不塞假数据
+
+目录优先级：面板里填的 > `cordis.patch.yml` 里的 `workOrdersDir` > 默认 `~/.dsh/work-orders`。面板只读这些文件，不搬也不改（除了你点新建）。
+
+老的那份 `工单看板.md` 表格如果还在，面板会顺手带一句提示，但没它也能用。
 
 ## 落盘长什么样
 

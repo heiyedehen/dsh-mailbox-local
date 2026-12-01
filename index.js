@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises'
 import * as store from './lib/store.js'
 import { buildMessage, fallbackTextSummary } from './lib/message.js'
+import { listOrders, countOrders, readOrder, createOrder, writeReceipt, ORDER_FILE_RE, ORDER_SKIP_RE } from './lib/orders.js'
 
 export const name = 'dsh-mailbox'
 export const inject = ['tools', 'agents', 'sessions', 'webServer']
@@ -24,6 +25,7 @@ const PROJ_DIR = join(DSH_HOME, 'storages', 'session_projcache', 'sessions')
 const DEFAULTS = {
   dir: '',
   ordersFile: '',
+  workOrdersDir: '',
   expireHours: store.MAX_AGE_HOURS,
   scanSeconds: 20,
   notify: true,
@@ -179,26 +181,42 @@ function sameSiteAuth(request) {
 }
 
 
-// 面板里改路径时落在这里；优先级：运行时覆写 > 插件配置 ordersFile > 默认 <dir>/工单看板.md
+// 面板里改路径时落在这里；优先级：运行时覆写 > 插件配置 > 默认值
+// 同一个 board.json 里存两样：ordersFile（老的看板表格）、workOrdersDir（工单目录，现在的主力）
 function boardConfigPath(cfg) {
   return join(cfg.dir, 'board.json')
 }
 
-async function readBoardOverride(cfg) {
+async function readOverrideObj(cfg) {
   try {
     const raw = await readFile(boardConfigPath(cfg), 'utf8')
     const j = JSON.parse(raw)
-    const v = String((j && j.ordersFile) || '').trim()
-    return v
+    if (!j || typeof j !== 'object') return {}
+    return j
   } catch {
-    return ''
+    return {}
   }
 }
 
-async function writeBoardOverride(cfg, value) {
+async function readBoardOverride(cfg) {
+  const j = await readOverrideObj(cfg)
+  return String((j && j.ordersFile) || '').trim()
+}
+
+async function writeBoardOverride(cfg, patch) {
   const file = boardConfigPath(cfg)
+  const cur = await readOverrideObj(cfg)
+  const next = { ...cur }
+  for (const [k, v] of Object.entries(patch || {})) next[k] = v
   await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, JSON.stringify({ ordersFile: value }, null, 2) + '\n', 'utf8')
+  await writeFile(file, JSON.stringify(next, null, 2) + '\n', 'utf8')
+}
+
+// 工单目录：面板覆写 > 插件配置 > <DSH_HOME>/work-orders
+async function workOrdersDirOf(cfg) {
+  const j = await readOverrideObj(cfg)
+  const v = String((j && j.workOrdersDir) || cfg.workOrdersDir || '').trim()
+  return resolve(v || join(DSH_HOME, 'work-orders'))
 }
 
 function resolveBoardPath(cfg, override) {
@@ -233,24 +251,44 @@ function registerOrders(ctx, cfg, log) {
     res.setHeader('cache-control', 'no-store')
     res.end(JSON.stringify(obj))
   }
+  const readBodyOf = async (req) => {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    } catch {
+      return {}
+    }
+  }
+  // 工单列表：直接读工单目录里的文件本身，不依赖汇总表。
+  // 老的「工单看板.md」如果还在，顺手带回来当兜底，读不到也不报错。
   ctx.effect(() =>
     ctx.webServer.register({
       auth: sameSiteAuth,
       kind: 'exact',
       path: '/dsh-mailbox.orders',
       async handler(req, res) {
-        const file = ordersPathOf(cfg, await readBoardOverride(cfg))
+        const dir = await workOrdersDirOf(cfg)
         try {
-          const st = await stat(file)
-          const text = await readFile(file, 'utf8')
-          return send(res, { ok: true, file, at: st.mtimeMs, counts: countBoard(text), text })
+          const { orders, missing } = await listOrders(dir)
+          let board = null
+          try {
+            const file = ordersPathOf(cfg, await readBoardOverride(cfg))
+            const st = await stat(file)
+            const text = await readFile(file, 'utf8')
+            board = { file, at: st.mtimeMs, counts: countBoard(text), text }
+          } catch {
+            board = null
+          }
+          return send(res, { ok: true, dir, missing, orders, counts: countOrders(orders), board })
         } catch (e) {
           log('orders: ' + String((e && e.message) || e))
-          return send(res, { ok: false, error: '读不到工单看板：' + String((e && e.message) || e), file })
+          return send(res, { ok: false, error: '读不到工单：' + String((e && e.message) || e), dir })
         }
       },
     }),
   )
+  // 打开一份：正文 + 有没有回执
   ctx.effect(() =>
     ctx.webServer.register({
       auth: sameSiteAuth,
@@ -259,18 +297,38 @@ function registerOrders(ctx, cfg, log) {
       async handler(req, res) {
         const u = new URL(req.url || '/', 'http://localhost')
         const name = String(u.searchParams.get('file') || '')
-        if (!name || basename(name) !== name || !/\.md$/i.test(name)) {
-          return send(res, { ok: false, error: '只认同目录下的 .md 文件名' })
-        }
-        const dir = dirname(ordersPathOf(cfg, await readBoardOverride(cfg)))
-        const full = join(dir, name)
+        const dir = await workOrdersDirOf(cfg)
         try {
-          const st = await stat(full)
-          if (!st.isFile()) throw new Error('不是文件')
-          const text = await readFile(full, 'utf8')
-          return send(res, { ok: true, file: name, text })
+          const o = await readOrder(dir, name)
+          return send(res, { ok: true, ...o, dir })
         } catch (e) {
-          return send(res, { ok: false, error: '读不到：' + String((e && e.message) || e), file: name })
+          return send(res, { ok: false, error: String((e && e.message) || e), file: name, dir })
+        }
+      },
+    }),
+  )
+  // 新建一份：只建模板，不塞假数据
+  ctx.effect(() =>
+    ctx.webServer.register({
+      auth: sameSiteAuth,
+      kind: 'exact',
+      path: '/dsh-mailbox.orderNew',
+      async handler(req, res) {
+        if (String(req.method || 'GET').toUpperCase() !== 'POST') {
+          return send(res, { ok: false, error: 'POST 才能建工单' })
+        }
+        const body = await readBodyOf(req)
+        const dir = await workOrdersDirOf(cfg)
+        try {
+          const { file, path } = await createOrder(dir, {
+            title: String((body && body.title) || '').trim(),
+            assignee: String((body && body.assignee) || '').trim(),
+            body: String((body && body.body) || '').trim(),
+          })
+          log('新建工单：' + file)
+          return send(res, { ok: true, file, path, dir })
+        } catch (e) {
+          return send(res, { ok: false, error: '建不了：' + String((e && e.message) || e), dir })
         }
       },
     }),
@@ -316,12 +374,15 @@ export function apply(ctx, rawConfig) {
         }
         if (String(req.method || 'GET').toUpperCase() === 'POST') {
           const body = await readBody(req)
-          const value = String(body && body.ordersFile !== undefined ? body.ordersFile : '').trim()
+          const patch = {}
+          if (body && body.ordersFile !== undefined) patch.ordersFile = String(body.ordersFile || '').trim()
+          if (body && body.workOrdersDir !== undefined) patch.workOrdersDir = String(body.workOrdersDir || '').trim()
           try {
-            await writeBoardOverride(cfg, value)
-            const path = ordersPathOf(cfg, value)
-            log('看板路径改为：' + (value || '（默认）'))
-            return send({ ok: true, path, source: value ? 'override' : (String(cfg.ordersFile || '').trim() ? 'config' : 'default') })
+            await writeBoardOverride(cfg, patch)
+            const path = ordersPathOf(cfg, (await readBoardOverride(cfg)))
+            const dir = await workOrdersDirOf(cfg)
+            log('看板/工单设置改为：' + JSON.stringify(patch))
+            return send({ ok: true, path, workOrdersDir: dir })
           } catch (e) {
             return send({ ok: false, error: '存不进去：' + String((e && e.message) || e) })
           }
@@ -335,6 +396,8 @@ export function apply(ctx, rawConfig) {
           override,
           config,
           source: override ? 'override' : (config ? 'config' : 'default'),
+          workOrdersDir: await workOrdersDirOf(cfg),
+          defaultWorkOrdersDir: resolve(join(DSH_HOME, 'work-orders')),
         })
       },
     }),
@@ -505,6 +568,60 @@ export function apply(ctx, rawConfig) {
       const me = await selfName(exec)
       const sessions = await liveSessions(ctx)
       return { me: me.name, meId: me.sessionId, sessions: sessions.map(({ sessionId, title }) => ({ sessionId, title })) }
+    },
+  }))
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'workorder_create',
+    description: '在本机工单目录里立一份工单（工单-<标题>.md，重名自动加 -2）。派活前先建单：一句话标题、交给谁、要做什么。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '一句话说清要做什么（会用来当文件名）' },
+        assignee: { type: 'string', description: '这活交给谁：会话名（比如「工作的鹿野」）或人' },
+        body: { type: 'string', description: '要做什么：背景、边界、做到什么算完、有什么坑' },
+      },
+      required: ['title'],
+    },
+    output: output({ type: 'object', additionalProperties: true }),
+    async execute(args) {
+      const dirNow = await workOrdersDirOf(cfg)
+      const res = await createOrder(dirNow, {
+        title: String(args?.title || '').trim(),
+        assignee: String(args?.assignee || '').trim(),
+        body: String(args?.body || '').trim(),
+      })
+      log('立了工单：' + res.file)
+      return { ok: true, file: res.file, path: res.path, dir: dirNow }
+    },
+  }))
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'workorder_receipt',
+    description: '给一份工单写回执：写进文件末尾的「## 回执」一节，同时把状态改成已完成。收工就写，别等人问。四段都能写就都写：改了什么（文件:行号）、跟工单不一样的、怎么验的、产物。至少要有 changes。',
+    parameters: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: '工单文件名（比如 工单-20261201-心跳面板.md），也可以用完整路径' },
+        changes: { type: 'string', description: '改了什么：文件:行号 + 一句话，一行一条' },
+        differences: { type: 'string', description: '跟工单不一样的地方（少做/多做/换个做法），没有就留空' },
+        verified: { type: 'string', description: '怎么验的：命令、测试、结果' },
+        product: { type: 'string', description: '产物：版本号、路径、要不要发版' },
+      },
+      required: ['file', 'changes'],
+    },
+    output: output({ type: 'object', additionalProperties: true }),
+    async execute(args) {
+      const dirNow = await workOrdersDirOf(cfg)
+      const file = basename(String(args?.file || ''))
+      const res = await writeReceipt(dirNow, file, {
+        changes: args?.changes,
+        differences: args?.differences,
+        verified: args?.verified,
+        product: args?.product,
+      })
+      log('写了回执：' + res.file)
+      return { ok: true, file: res.file, dir: dirNow }
     },
   }))
 
